@@ -459,9 +459,9 @@ px_bool PX_GPU_RenderTriangleRasterizer(px_void* texture_src_addr, px_dword widt
 	PX_GPU_PARAM(6) = (px_dword)color_format;
 	PX_GPU_PARAM(7) = (px_dword)blend;
 	PX_GPU_PARAM(8) = (px_dword)1;//mode
-	PX_GPU_PARAM(9) = (px_dword)(x1+(y1<<16));//pt1
-	PX_GPU_PARAM(10) = (px_dword)(x2 + (y2 << 16));//pt2
-	PX_GPU_PARAM(11) = (px_dword)(x3 + (y3 << 16));//pt3
+	PX_GPU_PARAM(9) = ((px_dword)x1 & 0xffff) | ((px_dword)y1 << 16);//pt1
+	PX_GPU_PARAM(10) = ((px_dword)x2 & 0xffff) | ((px_dword)y2 << 16);//pt2
+	PX_GPU_PARAM(11) = ((px_dword)x3 & 0xffff) | ((px_dword)y3 << 16);//pt3
 	PX_GPU_PARAM(12) = (px_dword)poscolor._argb.ucolor;//yes color
 	PX_GPU_PARAM(13) = (px_dword)negcolor._argb.ucolor;//no color
 	PX_GPU_OPCODE = 3;
