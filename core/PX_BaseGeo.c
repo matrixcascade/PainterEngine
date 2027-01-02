@@ -3606,13 +3606,6 @@ px_void PX_GeoRasterizeTriangle(px_surface* psurface,px_int x1, px_int y1, px_in
 	px_int gpu_x1, gpu_y1, gpu_x2, gpu_y2, gpu_x3, gpu_y3;
 	px_int x, y;
 	
-	gpu_x1 = x1 - minX;
-	gpu_y1 = y1 - minY;
-	gpu_x2 = x2 - minX;
-	gpu_y2 = y2 - minY;
-	gpu_x3 = x3 - minX;
-	gpu_y3 = y3 - minY;
-
 	if (minX < 0)
 		minX = 0;
 
@@ -3637,6 +3630,13 @@ px_void PX_GeoRasterizeTriangle(px_surface* psurface,px_int x1, px_int y1, px_in
 
 	if (maxY < 0)
 		return;
+
+	gpu_x1 = x1 - minX;
+	gpu_y1 = y1 - minY;
+	gpu_x2 = x2 - minX;
+	gpu_y2 = y2 - minY;
+	gpu_x3 = x3 - minX;
+	gpu_y3 = y3 - minY;
 
 	xcount = maxX - minX + 1;
 	ycount = maxY - minY + 1;
