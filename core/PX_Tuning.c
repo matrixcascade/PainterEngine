@@ -124,6 +124,49 @@ px_void PX_TuningSortSpectrum(PX_Tuning *tuning,px_complex AnalysisFrame[])
 
 
 
+static px_void PX_TuningAnalyzeHalfSpectrum(PX_Tuning *tuning,const px_double *src,px_complex dst[])
+{
+	px_int i;
+	px_int half=tuning->N/2;
+	px_double amplitude,phase;
+
+	for (i=0;i<tuning->N;i++)
+	{
+		dst[i].re=src[i]*tuning->window[i];
+		dst[i].im=0;
+	}
+
+	PX_FFT(dst,dst,tuning->N);
+
+	if (dst[0].re>0)
+	{
+		dst[0].im=0;
+	}
+	else
+	{
+		dst[0].re=PX_ABS(dst[0].re);
+		dst[0].im=PX_PI;
+	}
+
+	for (i=1;i<=half;i++)
+	{
+		amplitude=PX_sqrtd(dst[i].re*dst[i].re+dst[i].im*dst[i].im);
+		phase=PX_atan2(dst[i].im,dst[i].re);
+		dst[i].re=amplitude;
+		dst[i].im=phase;
+	}
+
+	if (dst[half].re>0)
+	{
+		dst[half].im=0;
+	}
+	else
+	{
+		dst[half].re=PX_ABS(dst[0].re);
+		dst[half].im=PX_PI;
+	}
+}
+
 px_int PX_TuningFilter(PX_Tuning *tuning,_IN px_double frame_unit[],px_int Size,_OUT px_double out_unit[])
 {
 	px_int oft=0,i=0,remainCount=0,outSize=0,resampleAllocSize=0;
@@ -135,6 +178,7 @@ px_int PX_TuningFilter(PX_Tuning *tuning,_IN px_double frame_unit[],px_int Size,
 	px_complex *Frame0;
 	px_complex *Frame1;
 	px_complex *Frame2;
+	px_int cachedIndex=-1;
 	 
 	px_double *resampledFrame;
 
@@ -253,69 +297,32 @@ px_int PX_TuningFilter(PX_Tuning *tuning,_IN px_double frame_unit[],px_int Size,
 		}
 
 		index=(px_int)tuning->spectrumInterpolationOffset;
-		
-		//frame0
 
-		for (i=0;i<tuning->N;i++)
+		if (cachedIndex!=index)
 		{
-			AnalysisFrame[i].re=*(resampledFrame+(index-2)*blocksize+i);
-			//apply window
-			AnalysisFrame[i].re*=tuning->window[i];
-			AnalysisFrame[i].im=0;
-		}
-		
-		PX_TuningSortSpectrum(tuning,AnalysisFrame);
-		PX_memcpy(Frame0,AnalysisFrame,tuning->N*sizeof(px_complex));
-
-		//frame1
-
-		for (i=0;i<tuning->N;i++)
-		{
-			AnalysisFrame[i].re=*(resampledFrame+(index-1)*blocksize+i);
-			//apply window
-			AnalysisFrame[i].re*=tuning->window[i];
-			AnalysisFrame[i].im=0;
-		}
-
-		PX_TuningSortSpectrum(tuning,AnalysisFrame);
-		PX_memcpy(Frame1,AnalysisFrame,tuning->N*sizeof(px_complex));
-			
-		//frame2
-		for (i=0;i<tuning->N;i++)
-		{
-			AnalysisFrame[i].re=*(resampledFrame+(index)*blocksize+i);
-			//apply window
-			AnalysisFrame[i].re*=tuning->window[i];
-			AnalysisFrame[i].im=0;
-		}
-
-		PX_TuningSortSpectrum(tuning,AnalysisFrame);
-		PX_memcpy(Frame2,AnalysisFrame,tuning->N*sizeof(px_complex));
-
-
-		//instantaneous frequency
-		for (i=0;i<=tuning->N/2;i++)
-		{
-			Frame2[i].im-=Frame1[i].im;
-			if (Frame2[i].im>PX_PI)
+			if (cachedIndex>=0&&index==cachedIndex+1)
 			{
-				Frame2[i].im-=PX_PI*2;
+				px_complex *tmp=Frame0;
+				Frame0=Frame1;
+				Frame1=Frame2;
+				Frame2=tmp;
+				PX_TuningAnalyzeHalfSpectrum(tuning,resampledFrame+index*blocksize,Frame2);
 			}
-			else if(Frame2[i].im<-PX_PI)
+			else if (cachedIndex>=0&&index==cachedIndex+2)
 			{
-				Frame2[i].im+=PX_PI*2;
+				px_complex *tmp=Frame0;
+				Frame0=Frame2;
+				Frame2=tmp;
+				PX_TuningAnalyzeHalfSpectrum(tuning,resampledFrame+(index-1)*blocksize,Frame1);
+				PX_TuningAnalyzeHalfSpectrum(tuning,resampledFrame+index*blocksize,Frame2);
 			}
-
-			Frame1[i].im-=Frame0[i].im;
-
-			if (Frame1[i].im>PX_PI)
+			else
 			{
-				Frame1[i].im-=PX_PI*2;
+				PX_TuningAnalyzeHalfSpectrum(tuning,resampledFrame+(index-2)*blocksize,Frame0);
+				PX_TuningAnalyzeHalfSpectrum(tuning,resampledFrame+(index-1)*blocksize,Frame1);
+				PX_TuningAnalyzeHalfSpectrum(tuning,resampledFrame+index*blocksize,Frame2);
 			}
-			else if(Frame1[i].im<-PX_PI)
-			{
-				Frame1[i].im+=PX_PI*2;
-			}
+			cachedIndex=index;
 		}
 	
 		fraction=tuning->spectrumInterpolationOffset-(px_int)tuning->spectrumInterpolationOffset;
@@ -323,6 +330,7 @@ px_int PX_TuningFilter(PX_Tuning *tuning,_IN px_double frame_unit[],px_int Size,
 		for (i=0;i<=tuning->N/2;i++)
 		{
 			px_double distance;
+			px_double ifreq1,ifreq2;
 			
 			//amplitude
 			d1=Frame1[i].re;
@@ -330,9 +338,30 @@ px_int PX_TuningFilter(PX_Tuning *tuning,_IN px_double frame_unit[],px_int Size,
 			dm=d1+fraction*(d2-d1);
 			AnalysisFrame[i].re=dm;
 
+			//instantaneous frequency without mutating cached frames
+			ifreq2=Frame2[i].im-Frame1[i].im;
+			if (ifreq2>PX_PI)
+			{
+				ifreq2-=PX_PI*2;
+			}
+			else if(ifreq2<-PX_PI)
+			{
+				ifreq2+=PX_PI*2;
+			}
+
+			ifreq1=Frame1[i].im-Frame0[i].im;
+			if (ifreq1>PX_PI)
+			{
+				ifreq1-=PX_PI*2;
+			}
+			else if(ifreq1<-PX_PI)
+			{
+				ifreq1+=PX_PI*2;
+			}
+
 			//phase
-			d1=Frame1[i].im;
-			d2=Frame2[i].im;
+			d1=ifreq1;
+			d2=ifreq2;
 			
 			distance=d2-d1;
 

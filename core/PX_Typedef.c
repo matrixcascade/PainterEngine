@@ -4122,57 +4122,119 @@ px_void PX_FIDCT(_IN _OUT px_complex x[], _OUT px_complex X[], px_int N) {
 	}
 }
 
+static px_void PX_FFT_Base2_Core(_IN _OUT px_complex x[],px_int N,px_int sign)
+{
+	px_int i,j,bit,len,half,k;
+	px_double s;
+
+	if (N<2||(N&(N-1))!=0)
+	{
+		return;
+	}
+
+	/* Single-pass O(N) in-place bit-reversal permutation */
+	j=0;
+	for (i=1;i<N;i++)
+	{
+		bit=N>>1;
+		while (j&bit)
+		{
+			j^=bit;
+			bit>>=1;
+		}
+		j^=bit;
+		if (i<j)
+		{
+			px_complex tmp=x[i];
+			x[i]=x[j];
+			x[j]=tmp;
+		}
+	}
+
+	/* Stage len = 2: twiddle is (1, 0) */
+	for (i=0;i<N;i+=2)
+	{
+		px_double r0=x[i].re;
+		px_double i0=x[i].im;
+		px_double r1=x[i+1].re;
+		px_double i1=x[i+1].im;
+		x[i].re=r0+r1;
+		x[i].im=i0+i1;
+		x[i+1].re=r0-r1;
+		x[i+1].im=i0-i1;
+	}
+
+	/* Stage len = 4: twiddles are (1, 0) and (0, sign) */
+	if (N>=4)
+	{
+		s=(px_double)sign;
+		for (i=0;i<N;i+=4)
+		{
+			px_double r0=x[i].re;
+			px_double i0=x[i].im;
+			px_double r1=x[i+2].re;
+			px_double i1=x[i+2].im;
+			x[i].re=r0+r1;
+			x[i].im=i0+i1;
+			x[i+2].re=r0-r1;
+			x[i+2].im=i0-i1;
+
+			r0=x[i+1].re;
+			i0=x[i+1].im;
+			r1=-s*x[i+3].im;
+			i1=s*x[i+3].re;
+			x[i+1].re=r0+r1;
+			x[i+1].im=i0+i1;
+			x[i+3].re=r0-r1;
+			x[i+3].im=i0-i1;
+		}
+	}
+
+	/* Stages len = 8, 16, ..., N: half-angle Singleton recurrence in double precision.
+	   For theta = 2*pi/len <= pi/4, cos(theta) - 1 = -2*sin^2(theta/2) avoids cancellation
+	   and PX_sind evaluates full binary64 precision with only 2 trig calls per stage. */
+	s=(px_double)sign;
+	for (len=8;len<=N;len<<=1)
+	{
+		px_double theta,sh,wp_re,wp_im;
+		px_double w_re,w_im;
+
+		half=len>>1;
+		theta=(2.0*PX_PI)/(px_double)len;
+		sh=PX_sind(0.5*theta);
+		wp_re=-2.0*sh*sh;
+		wp_im=s*PX_sind(theta);
+
+		w_re=1.0;
+		w_im=0.0;
+		for (k=0;k<half;k++)
+		{
+			px_double next_re,next_im;
+			for (i=k;i<N;i+=len)
+			{
+				px_int j2=i+half;
+				px_double r0=x[i].re;
+				px_double i0=x[i].im;
+				px_double x1r=x[j2].re;
+				px_double x1i=x[j2].im;
+				px_double tr=x1r*w_re-x1i*w_im;
+				px_double ti=x1r*w_im+x1i*w_re;
+				x[i].re=r0+tr;
+				x[i].im=i0+ti;
+				x[j2].re=r0-tr;
+				x[j2].im=i0-ti;
+			}
+			next_re=w_re+(w_re*wp_re-w_im*wp_im);
+			next_im=w_im+(w_im*wp_re+w_re*wp_im);
+			w_re=next_re;
+			w_im=next_im;
+		}
+	}
+}
+
 px_void FFT_Base2(_IN _OUT px_complex x[],px_int N)
 {
-	px_int exbase,exrang,i,j,k;
-	px_complex excomplex,Wnk,cx0,cx1;
-	if (N>>2)
-	{
-		// x[] 4 base odd/even Sort
-		exbase=1;
-		exrang=0;
-		while (exrang<N)
-		{
-			exrang=exbase<<2;
-
-			for (i=0;i<N/exrang;i++)//for each token
-			{
-				for (j=0;j<exbase;j++)//for each atom in token
-				{
-					excomplex=x[exrang*i+exbase+j];
-					x[exrang*i+exbase+j]=x[exrang*i+exbase*2+j];
-					x[exrang*i+exbase*2+j]=excomplex;
-				}
-			}
-			exbase<<=1;
-		}
-		FFT_Base2(x,N>>1);
-		FFT_Base2(x+(N>>1),N>>1);
-
-		for(k=0;k<N>>1;k++)
-		{
-			Wnk.re=(px_float)PX_cosd((-2*PX_PI*k/N));
-			Wnk.im=(px_float)PX_sind((-2*PX_PI*k/N));
-			cx0=x[k];
-			cx1=x[k+(N>>1)];
-			x[k]=PX_complexAdd(cx0,PX_complexMult(Wnk,cx1));
-			Wnk.re=-Wnk.re;
-			Wnk.im=-Wnk.im;
-			x[k+(N>>1)]=PX_complexAdd(cx0,PX_complexMult(Wnk,cx1));
-		}
-	}
-	else
-	{
-		//2 dot DFT
-		cx0=x[0];
-		cx1=x[1];
-		x[0]=PX_complexAdd(cx0,cx1);
-		cx1.im=-cx1.im;
-		cx1.re=-cx1.re;
-		x[1]=PX_complexAdd(cx0,cx1);
-	}
-
-
+	PX_FFT_Base2_Core(x,N,-1);
 }
 
 px_complex PX_FTResample(_IN px_complex X[], px_int N, px_float t_0_1)
@@ -4205,74 +4267,35 @@ px_complex PX_FTResample(_IN px_complex X[], px_int N, px_float t_0_1)
 
 px_void PX_FFT(_IN px_complex x[],_OUT px_complex X[],px_int N)
 {
-	PX_memcpy(X,x,sizeof(px_complex)*N);
+	if (X!=x)
+	{
+		PX_memcpy(X,x,sizeof(px_complex)*N);
+	}
 	FFT_Base2(X,N);
 }
 
 px_void IFFT_Base2(_IN _OUT px_complex X[],px_int N)
 {
-	px_int exbase,exrang,i,j,n;
-	px_complex excomplex,Wnnk,cx0,cx1;
-	if (N>>2)
-	{
-		// x[] 4 base odd/even Sort
-		exbase=1;
-		exrang=0;
-		while (exrang<N)
-		{
-			exrang=exbase<<2;
-
-			for (i=0;i<N/exrang;i++)//for each token
-			{
-				for (j=0;j<exbase;j++)//for each atom in token
-				{
-					excomplex=X[exrang*i+exbase+j];
-					X[exrang*i+exbase+j]=X[exrang*i+exbase*2+j];
-					X[exrang*i+exbase*2+j]=excomplex;
-				}
-			}
-			exbase<<=1;
-		}
-		IFFT_Base2(X,N>>1);
-		IFFT_Base2(X+(N>>1),N>>1);
-
-		for(n=0;n<N>>1;n++)
-		{
-			Wnnk.re=(px_float)PX_cosd((2*PX_PI*n/N));
-			Wnnk.im=(px_float)PX_sind((2*PX_PI*n/N));
-			cx0=X[n];
-			cx1=X[n+(N>>1)];
-			X[n]=PX_complexAdd(cx0,PX_complexMult(Wnnk,cx1));
-
-			Wnnk.re=-Wnnk.re;
-			Wnnk.im=-Wnnk.im;
-			X[n+(N>>1)]=PX_complexAdd(cx0,PX_complexMult(Wnnk,cx1));
-
-		}
-	}
-	else
-	{
-		//2 dot IDFT
-		cx0=X[0];
-		cx1=X[1];
-		X[0]=PX_complexAdd(cx0,cx1);
-
-		cx1.im=-cx1.im;
-		cx1.re=-cx1.re;
-		X[1]=PX_complexAdd(cx0,cx1);
-
-	}
+	PX_FFT_Base2_Core(X,N,1);
 }
 px_void PX_IFFT(_IN px_complex X[],_OUT px_complex x[],px_int N)
 {
 	px_int i;
-	PX_memcpy(x,X,sizeof(px_complex)*N);
-	IFFT_Base2(x,N);
-	// 1/N operate
-	for (i=0;i<N;i++)
+	px_double inv_n;
+	if (x!=X)
 	{
-		x[i].re/=N;
-		x[i].im/=N;
+		PX_memcpy(x,X,sizeof(px_complex)*N);
+	}
+	IFFT_Base2(x,N);
+	/* 1/N scaling: exact power-of-2 reciprocal multiply for power-of-2 N */
+	if (N>0)
+	{
+		inv_n=1.0/(px_double)N;
+		for (i=0;i<N;i++)
+		{
+			x[i].re*=inv_n;
+			x[i].im*=inv_n;
+		}
 	}
 }
 
